@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QueueLess Campus — Java Edition</title>
+  <meta name="description" content="Smart campus queue management and wait-time optimization powered by Java and Spring Boot." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <button class="brand" id="brand-btn" type="button">QueueLess Campus</button>
+      <nav class="desktop-nav" id="desktop-nav" aria-label="Primary navigation"></nav>
+      <div class="header-actions">
+        <button class="icon-btn" id="notif-btn" type="button" aria-label="Notifications">
+          <span class="bell-glyph" aria-hidden="true">&#128276;</span>
+          <span class="notif-dot hidden" id="notif-dot"></span>
+        </button>
+        <div class="role-switch" role="group" aria-label="Portal switch">
+          <button type="button" id="role-student" class="active">Student</button>
+          <button type="button" id="role-admin">Admin</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content" id="app-root">
+    <div class="loading-card">Loading live campus queues...</div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>&copy; 2026 QueueLess Campus. All rights reserved.</p>
+      <div class="footer-links">
+        <button type="button" id="foot-services">Services</button>
+        <button type="button" id="foot-map">Campus Map</button>
+        <button type="button" id="foot-admin">Staff Portal</button>
+      </div>
+    </div>
+  </footer>
+
+  <nav class="mobile-bottom-nav" id="mobile-nav" aria-label="Mobile navigation"></nav>
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <!-- Modal / Drawer Layer -->
+  <div id="modal-root"></div>
+  <div id="drawer-root"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
