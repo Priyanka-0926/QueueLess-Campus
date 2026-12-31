@@ -1,19 +1,15 @@
 package com.queueless.campus.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.queueless.campus.model.CampusService;
 import com.queueless.campus.model.DeskState;
 import com.queueless.campus.model.Enums.*;
 import com.queueless.campus.model.Models.*;
 import com.queueless.campus.model.QueueTicket;
+import com.queueless.campus.repository.CampusDatabaseRepository;
 import jakarta.annotation.PostConstruct;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -28,8 +24,7 @@ public class QueueManagementService {
     private static final String STUDENT_ID = "CS-2024-8831";
 
     private final AiPredictionEngine predictionEngine;
-    private final ObjectMapper objectMapper;
-    private final Path storagePath;
+    private final CampusDatabaseRepository repository;
     private final Random random = new Random();
 
     private final Map<String, CampusService> services = new LinkedHashMap<>();
@@ -43,30 +38,33 @@ public class QueueManagementService {
     private CanteenLaneType selectedCanteenLane = CanteenLaneType.HOT_MEAL;
     private NotificationPreferences notificationPrefs = new NotificationPreferences(true, false);
 
-    public static class PersistedData {
-        public Map<String, CampusService> services;
-        public List<QueueTicket> myTickets;
-        public List<NotificationItem> notifications;
-        public CanteenLaneType selectedCanteenLane;
-        public NotificationPreferences notificationPrefs;
-    }
-
     public QueueManagementService(
             AiPredictionEngine predictionEngine,
-            ObjectMapper objectMapper,
-            @Value("${queueless.storage.path:data/queueless-state.json}") String storageFile
+            CampusDatabaseRepository repository
     ) {
         this.predictionEngine = predictionEngine;
-        this.objectMapper = objectMapper;
-        this.storagePath = Path.of(storageFile);
+        this.repository = repository;
     }
 
     @PostConstruct
     public synchronized void init() {
-        if (!loadFromDisk()) {
-            services.clear();
-            services.putAll(CampusDataSeed.createInitialServices());
+        services.clear();
+        services.putAll(CampusDataSeed.createInitialServices());
+
+        if (repository.hasSeededServices()) {
+            repository.loadServicesInto(services);
+            myTickets.clear();
+            myTickets.addAll(repository.loadTickets());
+            notifications.clear();
+            notifications.addAll(repository.loadNotifications());
+            notificationPrefs = repository.loadNotificationPreferences();
+            selectedCanteenLane = repository.loadSelectedCanteenLane();
             services.values().forEach(this::recomputeServiceMetrics);
+        } else {
+            services.values().forEach(service -> {
+                recomputeServiceMetrics(service);
+                repository.saveService(service);
+            });
             notifications.add(new NotificationItem(
                     "notif-admin-alert",
                     "High Demand: Administration Office",
@@ -77,7 +75,9 @@ public class QueueManagementService {
                     null,
                     "admin"
             ));
-            saveToDisk();
+            repository.saveNotifications(notifications);
+            repository.saveNotificationPreferences(notificationPrefs);
+            repository.savePreference("selected_canteen_lane", selectedCanteenLane.getKey());
         }
     }
 
@@ -118,6 +118,7 @@ public class QueueManagementService {
         if ("canteen".equals(serviceId)) {
             laneType = CanteenLaneType.fromKey(laneKey);
             selectedCanteenLane = laneType;
+            repository.savePreference("selected_canteen_lane", selectedCanteenLane.getKey());
             if (label == null || label.isBlank()) {
                 label = laneType.getDisplayLabel();
             }
@@ -146,16 +147,18 @@ public class QueueManagementService {
 
         service.setQueueLength(service.getQueueLength() + 1);
         recomputeServiceMetrics(service);
+        repository.saveService(service);
 
         myTickets.removeIf(t -> t.getServiceId().equals(serviceId));
         myTickets.add(0, ticket);
+        repository.saveTickets(myTickets);
 
         addNotification(
                 "Ticket Issued: " + ticketNumber,
                 displayName + " · Position #" + seq + " · Estimated wait ~" + waitMinutes + " min.",
                 "info", ticket.getId(), serviceId
         );
-        saveToDisk();
+        repository.recordAnalyticsEvent(serviceId, "JOIN", null, ticketNumber);
         return ticket;
     }
 
@@ -169,15 +172,17 @@ public class QueueManagementService {
         if (service != null) {
             service.setQueueLength(Math.max(0, service.getQueueLength() - 1));
             recomputeServiceMetrics(service);
+            repository.saveService(service);
         }
         myTickets.removeIf(t -> t.getId().equals(ticketId));
+        repository.saveTickets(myTickets);
         notifiedMilestones.remove(ticketId);
         addNotification(
                 "Ticket Cancelled: " + ticket.getTicketNumber(),
                 "You have left the queue for " + ticket.getServiceName() + ".",
                 "info", null, ticket.getServiceId()
         );
-        saveToDisk();
+        repository.recordAnalyticsEvent(ticket.getServiceId(), "LEAVE", null, ticket.getTicketNumber());
         return true;
     }
 
@@ -208,6 +213,7 @@ public class QueueManagementService {
         service.setCurrentServedTicket(nextCode);
         chosen.setServingTicket(nextCode);
         recomputeServiceMetrics(service);
+        repository.saveService(service);
 
         int effectiveCounters = Math.max(1, openDesks.size());
         for (QueueTicket ticket : myTickets) {
@@ -237,6 +243,7 @@ public class QueueManagementService {
 
             emitMilestoneIfNeeded(ticket, service, nextPos, nextWait, chosen.getDeskNumber());
         }
+        repository.saveTickets(myTickets);
 
         if (isNoShow) {
             addNotification(
@@ -244,8 +251,10 @@ public class QueueManagementService {
                     "Skipped missed ticket at " + service.getShortName() + " and advanced to " + nextCode + ".",
                     "info", null, serviceId
             );
+            repository.recordAnalyticsEvent(serviceId, "NO_SHOW", chosen.getDeskNumber(), nextCode);
+        } else {
+            repository.recordAnalyticsEvent(serviceId, "SERVED", chosen.getDeskNumber(), nextCode);
         }
-        saveToDisk();
     }
 
     public synchronized void pauseCounter(String serviceId, int deskNumber, String reasonLabel) {
@@ -260,13 +269,15 @@ public class QueueManagementService {
             }
         }
         recomputeServiceMetrics(service);
+        repository.saveService(service);
         syncTicketsWithService(service);
+        repository.saveTickets(myTickets);
         addNotification(
                 "Counter " + deskNumber + " Paused: " + service.getShortName(),
                 "Reason: " + reason.getLabel() + ". Wait times recalculated (~" + service.getEstimatedWait() + " min est.).",
                 "alert", null, serviceId
         );
-        saveToDisk();
+        repository.recordAnalyticsEvent(serviceId, "PAUSE", deskNumber, reason.getLabel());
     }
 
     public synchronized void resumeCounter(String serviceId, int deskNumber) {
@@ -280,13 +291,15 @@ public class QueueManagementService {
             }
         }
         recomputeServiceMetrics(service);
+        repository.saveService(service);
         syncTicketsWithService(service);
+        repository.saveTickets(myTickets);
         addNotification(
                 "Counter " + deskNumber + " Reopened: " + service.getShortName(),
                 "Wait time recalculated to ~" + service.getEstimatedWait() + " min.",
                 "info", null, serviceId
         );
-        saveToDisk();
+        repository.recordAnalyticsEvent(serviceId, "RESUME", deskNumber, "Reopened");
     }
 
     public synchronized void updateServiceCapacity(String serviceId, int newCounters, Double avgServiceTime) {
@@ -298,24 +311,26 @@ public class QueueManagementService {
             service.setAverageServiceTime(avgServiceTime);
         }
         recomputeServiceMetrics(service);
+        repository.saveService(service);
         syncTicketsWithService(service);
+        repository.saveTickets(myTickets);
         addNotification(
                 "Service Capacity Updated",
                 service.getName() + " is now operating with " + safeCount + " counters.",
                 "optimization", null, serviceId
         );
-        saveToDisk();
+        repository.recordAnalyticsEvent(serviceId, "CAPACITY", null, safeCount + " counters");
     }
 
     public synchronized NotificationPreferences updatePreferences(NotificationPreferences updated) {
         this.notificationPrefs = updated;
-        saveToDisk();
+        repository.saveNotificationPreferences(updated);
         return this.notificationPrefs;
     }
 
     public synchronized CanteenLaneType updateSelectedCanteenLane(String laneKey) {
         this.selectedCanteenLane = CanteenLaneType.fromKey(laneKey);
-        saveToDisk();
+        repository.savePreference("selected_canteen_lane", this.selectedCanteenLane.getKey());
         return this.selectedCanteenLane;
     }
 
@@ -328,12 +343,12 @@ public class QueueManagementService {
         }
         notifications.clear();
         notifications.addAll(updated);
-        saveToDisk();
+        repository.saveNotifications(notifications);
     }
 
     public synchronized void clearNotifications() {
         notifications.clear();
-        saveToDisk();
+        repository.saveNotifications(notifications);
     }
 
     public synchronized WhatIfResult calculateCapacityPlan(WhatIfRequest req) {
@@ -370,7 +385,7 @@ public class QueueManagementService {
             if (target != null && target.getQueueLength() < 45) {
                 target.setQueueLength(target.getQueueLength() + 1);
                 recomputeServiceMetrics(target);
-                saveToDisk();
+                repository.saveService(target);
             }
         }
     }
@@ -590,46 +605,6 @@ public class QueueManagementService {
         if (notifications.size() > 40) {
             notifications.remove(notifications.size() - 1);
         }
-    }
-
-    private boolean loadFromDisk() {
-        if (!Files.exists(storagePath)) {
-            return false;
-        }
-        try {
-            PersistedData data = objectMapper.readValue(storagePath.toFile(), PersistedData.class);
-            if (data == null || data.services == null || data.services.isEmpty()) {
-                return false;
-            }
-            services.clear();
-            services.putAll(data.services);
-            myTickets.clear();
-            if (data.myTickets != null) myTickets.addAll(data.myTickets);
-            notifications.clear();
-            if (data.notifications != null) notifications.addAll(data.notifications);
-            if (data.selectedCanteenLane != null) selectedCanteenLane = data.selectedCanteenLane;
-            if (data.notificationPrefs != null) notificationPrefs = data.notificationPrefs;
-            services.values().forEach(this::recomputeServiceMetrics);
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
-    private void saveToDisk() {
-        try {
-            if (storagePath.getParent() != null) {
-                Files.createDirectories(storagePath.getParent());
-            }
-            PersistedData data = new PersistedData();
-            data.services = services;
-            data.myTickets = myTickets;
-            data.notifications = notifications;
-            data.selectedCanteenLane = selectedCanteenLane;
-            data.notificationPrefs = notificationPrefs;
-            objectMapper.writerWithDefaultPrettyPrinter().writeValue(storagePath.toFile(), data);
-        } catch (IOException ignored) {
-            // Keep running smoothly in memory if filesystem is read-only
-        }
+        repository.saveNotifications(notifications);
     }
 }

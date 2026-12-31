@@ -364,6 +364,24 @@
             <td class="text-right"><button type="button" class="btn btn-primary" data-join="${esc(s.id)}">Join</button></td>
           </tr>`).join('')}</tbody></table>
         </div></div>`;
+    } else if (state.tab === 'productivity') {
+      html += `
+        <div class="page-head">
+          <div><h1>Use Your Wait Time</h1><p>Quick nearby activities matched to your current estimated wait.</p></div>
+          <button type="button" class="btn btn-secondary" data-go-services>&larr; Back to Services</button>
+        </div>
+        <div class="grid-2">
+          ${(state.data.productivitySuggestions || []).map((p) => `
+            <div class="card">
+              <div class="card-meta" style="margin-bottom:6px">
+                <strong style="color:var(--indigo)">${esc(p.category)}</strong>
+                <span class="mono">~${p.minTime} min</span>
+              </div>
+              <h3 style="margin:0 0 6px;font-size:16px">${esc(p.title)}</h3>
+              <p style="margin:0 0 8px;font-size:13px;color:var(--muted)">${esc(p.description)}</p>
+              <div style="font-size:12px;color:var(--muted)">Location: ${esc(p.locationTag)}</div>
+            </div>`).join('')}
+        </div>`;
     } else if (state.tab === 'tickets') {
       html += `<div class="page-head"><div><h1>My Tickets</h1><p>Track your position, scannable QR pass, and estimated turn time.</p></div></div>`;
       if (!state.data.myTickets.length) {
@@ -610,6 +628,7 @@
     root.querySelectorAll('[data-open-pass]').forEach((el) => el.onclick = () => { state.passTicketId = el.dataset.openPass; renderModals(); });
     root.querySelectorAll('[data-leave]').forEach((el) => el.onclick = () => leaveQueue(el.dataset.leave));
     root.querySelectorAll('[data-go-services]').forEach((el) => el.onclick = () => { state.tab = 'services'; render(); });
+    root.querySelectorAll('[data-go-productivity]').forEach((el) => el.onclick = () => { state.tab = 'productivity'; render(); });
     root.querySelectorAll('[data-toggle-5m]').forEach((el) => el.onclick = () => updatePrefs({ notifyFiveMinBefore: !state.data.notificationPrefs.notifyFiveMinBefore }));
     root.querySelectorAll('[data-toggle-sound]').forEach((el) => el.onclick = () => updatePrefs({ soundEnabled: !state.data.notificationPrefs.soundEnabled }));
     root.querySelectorAll('[data-filter]').forEach((el) => el.onclick = () => { state.deskFilter = el.dataset.filter; render(); });

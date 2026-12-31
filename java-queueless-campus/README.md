@@ -1,51 +1,94 @@
-# QueueLess Campus (Java Edition)
+# QueueLess Campus — Full-Stack Java Edition
 
-Full-stack **Java 17 + Spring Boot 3** implementation of QueueLess Campus — a smart campus queue management and wait-time optimization platform with both Student and Admin portals.
+A complete **end-to-end full-stack web application** built with standard enterprise web technologies:
 
-## Features
+- **Frontend**: HTML5, CSS3, Vanilla JavaScript (mobile-first responsive UI with sticky bottom nav, full-screen QR pass modal, toast alerts, SVG Campus Map, Canteen Lanes, Compare Waits, Productivity Suggestions, and Admin Desk Controls)
+- **Backend**: **Java 17 + Spring Boot 3** REST API, scheduled background queue progression, wait-time prediction engine, and ZXing vector SVG QR code generator
+- **Database**: **SQL (H2 embedded persistent database)** via **Spring JDBC** with normalized schema (`src/main/resources/schema.sql`) and strictly parameterized queries — ready to switch directly to **PostgreSQL** or **MySQL**
+- **Transport & Security**: **HTTP / HTTPS (TLS)** profile (`application-https.properties`) and standard security response headers (`WebSecurityHeadersFilter`)
 
-- **Student Portal**: Live campus service cards, virtual queue tickets, scannable server-generated QR code passes (via ZXing) with full-screen modal, near-turn pulse indicator, Canteen Lanes with dynamic wait times, interactive Campus Map, wait-time comparison, productivity suggestions, and shortest-wait empty state.
-- **Admin Operations**: Live **Now Serving** desk controls (`Call Next`, `Mark No-Show`, and `Pause Counter` with quick reasons like Restocking, Break, Shift Change, Maintenance), automatic wait-time recalculation across both Student Portal and Canteen Lanes, capacity planning calculator, and operational insights.
-- **Smart Wait-Time Prediction Engine**: Calculates estimated wait times from queue length, open (non-paused) counters, average service pace, and historical surge factors, with confidence levels and plain-language explanations.
-- **Proactive Alerts & Persistence**: Server-side JSON file persistence (`data/queueless-state.json`) plus browser preferences, automatic milestone notifications at `#5`, `#2`, and `#1`, in-app toast alerts, and an optional chime.
-- **Mobile-First UI**: Sticky bottom navigation bar on small screens with a live ticket dot badge and responsive stacked tables/cards.
+## Project Structure
+
+```text
+java-queueless-campus/
+├── pom.xml
+├── README.md
+└── src/main/
+    ├── java/com/queueless/campus/
+    │   ├── QueueLessCampusApplication.java
+    │   ├── config/WebSecurityHeadersFilter.java
+    │   ├── controller/QueueApiController.java
+    │   ├── model/        (CampusService, DeskState, QueueTicket, Enums, Models)
+    │   ├── repository/CampusDatabaseRepository.java
+    │   └── service/      (AiPredictionEngine, CampusDataSeed, QrCodeService, QueueManagementService)
+    └── resources/
+        ├── application.properties
+        ├── application-https.properties
+        ├── schema.sql
+        └── static/       (index.html, styles.css, app.js)
+```
+
+## Database Tables (`schema.sql`)
+
+- `campus_services` — live queue counts, open counters, service pace, served & no-show totals
+- `service_desks` — per-counter serving ticket and pause state/reason (`FOREIGN KEY` to `campus_services`)
+- `queue_tickets` — active virtual queue tickets with issued timestamps and lane types
+- `notifications` — persistent alert history
+- `user_preferences` — 5-minute alert toggle, chime preference, and preferred canteen lane
+- `daily_analytics` — append-only log of joins, leaves, served students, no-shows, pauses, resumes, and capacity changes
 
 ## Prerequisites
 
-- Java **17** or newer
-- Apache Maven **3.8+**
+- **Java 17+**
+- **Apache Maven 3.8+**
 
-## How to Run
+## Run Locally (HTTP)
 
 ```bash
 cd java-queueless-campus
 mvn spring-boot:run
 ```
 
-Then open **http://localhost:8080** in your browser.
+- Web app: **http://localhost:8080**
+- SQL database console (H2): **http://localhost:8080/h2-console**
+  - JDBC URL: `jdbc:h2:file:./data/queueless-db`
+  - Username: `sa` (blank password)
 
-To build an executable JAR instead:
+## Run Locally with HTTPS (TLS)
+
+1. Generate a local PKCS12 certificate:
 
 ```bash
-cd java-queueless-campus
-mvn clean package
-java -jar target/queueless-campus-1.0.0.jar
+keytool -genkeypair -alias queueless -keyalg RSA -keysize 2048 \
+  -storetype PKCS12 -keystore keystore.p12 -validity 365
 ```
 
-## REST API Overview
+2. Start Spring Boot with the `https` profile:
 
-- `GET /api/state` — Full campus snapshot (services, canteen lanes, tickets, notifications, insights, preferences)
+```bash
+SSL_KEYSTORE_PASSWORD=yourpassword mvn spring-boot:run -Dspring-boot.run.profiles=https
+```
+
+- Secure web app: **https://localhost:8443**
+
+## Switch to PostgreSQL in Production
+
+1. Uncomment the `postgresql` dependency in `pom.xml`.
+2. Update the datasource properties in `src/main/resources/application.properties` with your PostgreSQL URL, username, and password environment variable.
+
+## REST API Endpoints
+
+- `GET /api/state` — Full campus snapshot
 - `POST /api/tickets` — Join a virtual queue (`{ serviceId, label?, laneType? }`)
 - `DELETE /api/tickets/{ticketId}` — Leave a virtual queue
-- `GET /api/tickets/{ticketId}/qr.svg` — Generate a scannable SVG QR pass encoding ticket ID, service name, and timestamp
-- `PUT /api/preferences` — Update notification preferences (`notifyFiveMinBefore`, `soundEnabled`)
+- `GET /api/tickets/{ticketId}/qr.svg` — Server-generated ZXing SVG QR pass
+- `PUT /api/preferences` — Save notification & chime toggles
 - `PUT /api/canteen/lane` — Save preferred canteen lane
-- `POST /api/notifications/read-all` — Mark all notifications as read
-- `DELETE /api/notifications` — Clear notification feed
-- `POST /api/admin/services/{serviceId}/advance` — Call next student (optional `deskNumber`)
-- `POST /api/admin/services/{serviceId}/desks/{deskNumber}/no-show` — Mark current ticket as no-show and advance
-- `POST /api/admin/services/{serviceId}/desks/{deskNumber}/pause` — Pause a counter with reason
-- `POST /api/admin/services/{serviceId}/desks/{deskNumber}/resume` — Reopen a paused counter
-- `PUT /api/admin/services/{serviceId}/capacity` — Adjust counter count or average service time
-- `POST /api/admin/capacity-plan` — Calculate projected wait time impact
-- `GET /api/analytics/bottlenecks` — Retrieve campus bottleneck metrics
+- `POST /api/notifications/read-all` · `DELETE /api/notifications`
+- `POST /api/admin/services/{serviceId}/advance` — Call next student
+- `POST /api/admin/services/{serviceId}/desks/{deskNumber}/no-show` — Record no-show & advance
+- `POST /api/admin/services/{serviceId}/desks/{deskNumber}/pause` — Pause desk with reason
+- `POST /api/admin/services/{serviceId}/desks/{deskNumber}/resume` — Resume paused desk
+- `PUT /api/admin/services/{serviceId}/capacity` — Adjust counter count / service pace
+- `POST /api/admin/capacity-plan` — Calculate projected wait reduction
+- `GET /api/analytics/bottlenecks` — Campus bottleneck metrics
