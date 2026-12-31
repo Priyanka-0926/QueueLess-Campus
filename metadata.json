@@ -1,0 +1,6 @@
+{
+  "name": "QueueLess Campus",
+  "description": "AI-powered smart campus queue management, virtual waiting lines, and wait-time optimization platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
